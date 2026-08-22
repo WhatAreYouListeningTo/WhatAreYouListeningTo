@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Spotify Web Playback SDK Demo</title>
+<style>
+  body { font-family: sans-serif; max-width: 480px; margin: 60px auto; text-align: center; }
+  button { padding: 10px 18px; margin: 6px; font-size: 15px; cursor: pointer; }
+  #status { margin-top: 20px; color: #555; }
+  #login-btn { background: #1DB954; color: white; border: none; border-radius: 20px; padding: 12px 24px; }
+</style>
+</head>
+<body>
+
+<h2>Spotify Web Playback SDK</h2>
+
+<button id="login-btn">Log in with Spotify</button>
+
+<div id="player-ui" style="display:none;">
+  <p id="track-info">No track loaded</p>
+  <button id="prev-btn">⏮ Prev</button>
+  <button id="toggle-btn">Play/Pause</button>
+  <button id="next-btn">Next ⏭</button>
+</div>
+
+<div id="status"></div>
+
+<script src="https://sdk.scdn.co/spotify-player.js"></script>
+<script>
+/* ---------- CONFIG ---------- */
+const CLIENT_ID = "YOUR_SPOTIFY_CLIENT_ID"; // from developer.spotify.com/dashboard
+const REDIRECT_URI = window.location.origin + window.location.pathname;
+const SCOPES = [
+  "streaming",
+  "user-read-email",
+  "user-read-private",
+  "user-modify-playback-state"
+].join(" ");
+
+/* ---------- STEP 1: LOGIN (Authorization Code + PKCE) ---------- */
+async function generateCodeVerifier() {
+  const array = new Uint8Array(64);
+  crypto.getRandomValues(array);
+  return btoa(String.fromCharCode(...array)).replace(/[+/=]/g, "");
+}
+
+async function generateCodeChallenge(verifier) {
+  const data = new TextEncoder().encode(verifier);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return btoa(String.fromCharCode(...new Uint8Array(digest)))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+}
+
+document.getElementById("login-btn").addEventListener("click", async () => {
+  const verifier = await generateCodeVerifier();
+  localStorage.setItem("verifier", verifier);
+  const challenge = await generateCodeChallenge(verifier);
+
+  const params = new URLSearchParams({
+    client_id: CLIENT_ID,
+    response_type: "code",
+    redirect_uri: REDIRECT_URI,
+    scope: SCOPES,
+    code_challenge_method: "S256",
+    code_challenge: challenge
+  });
+  window.location = `https://accounts.spotify.com/authorize?${params}`;
+});
+
+/* ---------- STEP 2: EXCHANGE CODE FOR TOKEN ---------- */
+async function exchangeToken(code) {
+  const verifier = localStorage.getItem("verifier");
+  const body = new URLSearchParams({
+    client_id: CLIENT_ID,
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: REDIRECT_URI,
+    code_verifier: verifier
+  });
+
+  const res = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body
+  });
+  const data = await res.json();
+  return data.access_token;
+}
+
+/* ---------- STEP 3: INIT PLAYER ---------- */
+window.onSpotifyWebPlaybackSDKReady = async () => {
+  const urlParams = new URLSearchParams(window.location.search);
+  const code = urlParams.get("code");
+  if (!code) return; // not logged in yet
+
+  document.getElementById("status").textContent = "Connecting to Spotify...";
+  const token = await exchangeToken(code);
+  window.history.replaceState({}, document.title, REDIRECT_URI); // clean URL
+
+  const player = new Spotify.Player({
+    name: "My Web Player",
+    getOAuthToken: cb => cb(token),
+    volume: 0.5
+  });
+
+  player.addListener("ready", ({ device_id }) => {
+    document.getElementById("status").textContent = "Ready to play.";
+    document.getElementById("player-ui").style.display = "block";
+    window.deviceId = device_id;
+    window.accessToken = token;
+  });
+
+  player.addListener("player_state_changed", state => {
+    if (!state) return;
+    const track = state.track_window.current_track;
+    document.getElementById("track-info").textContent =
+      `${track.name} — ${track.artists.map(a => a.name).join(", ")}`;
+  });
+
+  player.addListener("initialization_error", ({ message }) => console.error(message));
+  player.addListener("authentication_error", ({ message }) => console.error(message));
+  player.addListener("account_error", ({ message }) => console.error("Premium required:", message));
+
+  player.connect();
+
+  document.getElementById("toggle-btn").onclick = () => player.togglePlay();
+  document.getElementById("next-btn").onclick = () => player.nextTrack();
+  document.getElementById("prev-btn").onclick = () => player.previousTrack();
+};
+</script>
+</body>
+</html>
