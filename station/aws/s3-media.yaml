@@ -1,0 +1,117 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  WhatAreYouListeningTo - private S3 bucket for AzuraCast station media,
+  plus a least-privilege IAM user whose access key is stored in Secrets Manager.
+
+Parameters:
+  BucketName:
+    Type: String
+    Description: Globally unique bucket name (3-63 chars, lowercase, digits, hyphens).
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+  NoncurrentVersionDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    Description: Days to keep old versions of replaced or deleted files before removing them.
+
+Resources:
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref BucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: !Ref NoncurrentVersionDays
+          - Id: abort-incomplete-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+
+  MediaBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref MediaBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt MediaBucket.Arn
+              - !Sub "${MediaBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  AzuraCastUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: !Sub "azuracast-${BucketName}"
+      Policies:
+        - PolicyName: station-media-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListBucket
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                Resource: !GetAtt MediaBucket.Arn
+              - Sid: ReadWriteObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:AbortMultipartUpload
+                  - s3:ListMultipartUploadParts
+                Resource: !Sub "${MediaBucket.Arn}/*"
+
+  AzuraCastAccessKey:
+    Type: AWS::IAM::AccessKey
+    Properties:
+      UserName: !Ref AzuraCastUser
+
+  AzuraCastCredentials:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "whatareyoulisteningto/azuracast-s3/${BucketName}"
+      Description: Access key for the AzuraCast S3 storage location.
+      SecretString: !Sub
+        - '{"access_key_id":"${Id}","secret_access_key":"${Secret}","bucket":"${BucketName}","region":"${AWS::Region}","endpoint":"https://s3.${AWS::Region}.amazonaws.com"}'
+        - Id: !Ref AzuraCastAccessKey
+          Secret: !GetAtt AzuraCastAccessKey.SecretAccessKey
+
+Outputs:
+  BucketName:
+    Value: !Ref MediaBucket
+  Region:
+    Value: !Ref AWS::Region
+  Endpoint:
+    Value: !Sub "https://s3.${AWS::Region}.amazonaws.com"
+  CredentialsSecret:
+    Description: Secrets Manager secret holding the access key ID and secret key.
+    Value: !Ref AzuraCastCredentials

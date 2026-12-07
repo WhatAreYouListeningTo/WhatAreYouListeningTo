@@ -1,0 +1,18 @@
+# WhatAreYouListeningTo — local customizations to AzuraCast.
+#
+# docker-compose.yml is AzuraCast's official file, unmodified, so their
+# updater can replace it safely. Everything we change lives here.
+#
+# Requires Docker Compose v2.24+ (for the !override tag).
+
+services:
+  web:
+    # The official file publishes 8000-8496 (room for ~50 stations).
+    # We run a single station, so only open what it needs.
+    ports: !override
+      - '${AZURACAST_HTTP_PORT:-80}:${AZURACAST_HTTP_PORT:-80}'    # web UI, player, proxied stream
+      - '${AZURACAST_HTTPS_PORT:-443}:${AZURACAST_HTTPS_PORT:-443}' # same, over TLS
+      - '${AZURACAST_SFTP_PORT:-2022}:${AZURACAST_SFTP_PORT:-2022}' # SFTP for bulk music uploads
+      - '8000:8000' # station 1: Icecast stream (direct)
+      - '8005:8005' # station 1: live DJ input
+      - '8006:8006' # station 1: live DJ input (secondary)
